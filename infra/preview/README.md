@@ -6,7 +6,7 @@ This preview exists only to smoke-test a committed backend revision on Google Cl
 
 - Cloud Run rejects unauthenticated callers through IAM.
 - The application independently requires a generated preview secret stored in Secret Manager.
-- Gemini and every other external model call remain disabled; inference only recognizes immutable local fixture hashes.
+- Gemini and every other external model call remain disabled. The deployed historical revision (commit `ada2235`) only recognizes immutable local fixture hashes; that in-process inference has since been removed from the codebase.
 - The service has zero minimum instances and one maximum instance.
 - Account, image, meal, feedback, and question state is in memory and may disappear on any cold start or revision change.
 - Production configuration still fails closed until the private GCS, Firestore, Firebase Authentication, and worker adapters exist.

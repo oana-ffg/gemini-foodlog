@@ -202,6 +202,9 @@ def test_notification_worker_decodes_pubsub_and_retries_provider_failures() -> N
     }
 
     with TestClient(app) as client:
+        sender.failure = RuntimeError("simulated Pushover outage")
+        failed = client.post("/internal/pubsub/account-created", json=envelope)
+        sender.failure = None
         delivered = client.post("/internal/pubsub/account-created", json=envelope)
         duplicate = client.post("/internal/pubsub/account-created", json=envelope)
         invalid = client.post(
@@ -212,6 +215,8 @@ def test_notification_worker_decodes_pubsub_and_retries_provider_failures() -> N
             },
         )
 
+    assert failed.status_code == 503
+    assert failed.json() == {"detail": "notification_delivery_failed"}
     assert delivered.status_code == duplicate.status_code == 204
     assert invalid.status_code == 400
     assert len(sender.events) == 1

@@ -427,30 +427,57 @@ def test_mail_worker_retries_operational_pdf_isolation_failure(monkeypatch) -> N
 
 
 def test_mail_worker_rejects_bad_event_and_retries_missing_object() -> None:
-    repository = InMemoryRepository(public_account_limit=25, trial_image_limit=200)
+    content = fixture("order-confirmation.eml")
+    repository, _, account_id, event = asyncio.run(
+        prepare_worker_message("missing-object-owner", content)
+    )
+    store = InMemoryObjectStore()
     app = create_mail_worker_app(
         worker_settings(),
         repository=repository,
-        object_store=InMemoryObjectStore(),
+        object_store=store,
+        mail_authenticator=FixtureMailAuthenticator(),
     )
-    missing = RawMailStoredEventV1(account_id="account-a", mail_id="a" * 64)
+    envelope = push_envelope(event, message_id="missing-mail-message")
 
     with TestClient(app) as client:
         malformed = client.post(
             "/internal/pubsub/raw-mail-stored",
             json=push_envelope(
-                missing.model_copy(update={"kind": "wrong"}),
+                event.model_copy(update={"kind": "wrong"}),
                 message_id="bad-mail-message",
             ),
         )
-        failed = client.post(
-            "/internal/pubsub/raw-mail-stored",
-            json=push_envelope(missing, message_id="missing-mail-message"),
-        )
+        failed = client.post("/internal/pubsub/raw-mail-stored", json=envelope)
+        documents_after_failure = dict(repository._purchase_documents)
+        key = raw_mail_object_key(account_id=account_id, mail_id=event.mail_id)
+        asyncio.run(store.put(account_id, key, content, "message/rfc822"))
+        retried = client.post("/internal/pubsub/raw-mail-stored", json=envelope)
 
     assert malformed.status_code == 400
     assert malformed.json() == {"detail": "invalid_pubsub_event"}
-    assert failed.status_code == 204
+    assert failed.status_code == 503
+    assert failed.json() == {"detail": "mail_classification_failed"}
+    assert documents_after_failure == {}
+    assert retried.status_code == 204
+    assert len(repository._purchase_documents) == 1
+
+
+def test_mail_worker_acknowledges_mail_for_an_unknown_account() -> None:
+    app = create_mail_worker_app(
+        worker_settings(),
+        repository=InMemoryRepository(public_account_limit=25, trial_image_limit=200),
+        object_store=InMemoryObjectStore(),
+    )
+    event = RawMailStoredEventV1(account_id="account-a", mail_id="a" * 64)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/internal/pubsub/raw-mail-stored",
+            json=push_envelope(event, message_id="unknown-account-message"),
+        )
+
+    assert response.status_code == 204
 
 
 def test_reclaimed_account_mail_delivery_is_acknowledged_without_mutation() -> None:
