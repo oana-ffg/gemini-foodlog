@@ -8,26 +8,9 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from foodlog_agent.event_processing import AdkEventReasoner, EventInferenceProcessor
-from foodlog_agent.event_reasoning import (
-    MAX_LLM_CALLS,
-    _structured_response,
-    _validate_source_identities,
-    event_bundle,
-)
 from foodlog_agent.prompt import PROMPT_VERSION
 from foodlog_backend.firestore_repository import FirestoreRepository
 from foodlog_backend.repository import Repository
-
-SMOKE_EVENT_ID = "adk-smoke-event-v1"
-
-__all__ = [
-    "MAX_LLM_CALLS",
-    "_structured_response",
-    "_validate_source_identities",
-    "main",
-    "run_smoke",
-    "smoke_event_bundle",
-]
 
 
 @dataclass(frozen=True)
@@ -50,17 +33,6 @@ class AdkSmokeRecord:
     reserved_dkk_micros: int
     actual_dkk_micros: int
     response: dict[str, Any]
-
-
-def smoke_event_bundle(
-    *,
-    event_id: str = SMOKE_EVENT_ID,
-    capture_ids: list[str] | None = None,
-) -> dict[str, Any]:
-    return event_bundle(
-        event_id=event_id,
-        capture_ids=capture_ids or ["adk-smoke-capture-v1"],
-    )
 
 
 async def run_smoke(

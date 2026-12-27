@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import NotFound
 
 from foodlog_backend.errors import AccountNotProvisioned
 from foodlog_backend.mail_events import RawMailStoredEventV1
@@ -426,31 +427,79 @@ def test_mail_worker_retries_operational_pdf_isolation_failure(monkeypatch) -> N
     assert repository._purchase_documents == {}
 
 
-def test_mail_worker_rejects_bad_event_and_retries_missing_object() -> None:
-    repository = InMemoryRepository(public_account_limit=25, trial_image_limit=200)
+def test_mail_worker_rejects_bad_event() -> None:
     app = create_mail_worker_app(
         worker_settings(),
-        repository=repository,
+        repository=InMemoryRepository(public_account_limit=25, trial_image_limit=200),
         object_store=InMemoryObjectStore(),
     )
-    missing = RawMailStoredEventV1(account_id="account-a", mail_id="a" * 64)
+    event = RawMailStoredEventV1(account_id="account-a", mail_id="a" * 64)
 
     with TestClient(app) as client:
         malformed = client.post(
             "/internal/pubsub/raw-mail-stored",
             json=push_envelope(
-                missing.model_copy(update={"kind": "wrong"}),
+                event.model_copy(update={"kind": "wrong"}),
                 message_id="bad-mail-message",
             ),
-        )
-        failed = client.post(
-            "/internal/pubsub/raw-mail-stored",
-            json=push_envelope(missing, message_id="missing-mail-message"),
         )
 
     assert malformed.status_code == 400
     assert malformed.json() == {"detail": "invalid_pubsub_event"}
-    assert failed.status_code == 204
+
+
+class GCSNotFoundObjectStore(InMemoryObjectStore):
+    async def get(self, account_id: str, key: str) -> bytes:
+        try:
+            return await super().get(account_id, key)
+        except KeyError as exc:
+            raise NotFound(f"No such object: {key}") from exc
+
+
+@pytest.mark.parametrize("store_type", [InMemoryObjectStore, GCSNotFoundObjectStore])
+def test_mail_worker_retries_missing_object(store_type: type[InMemoryObjectStore]) -> None:
+    content = fixture("order-confirmation.eml")
+    repository, _, account_id, event = asyncio.run(
+        prepare_worker_message("missing-object-owner", content)
+    )
+    store = store_type()
+    app = create_mail_worker_app(
+        worker_settings(),
+        repository=repository,
+        object_store=store,
+        mail_authenticator=FixtureMailAuthenticator(),
+    )
+    envelope = push_envelope(event, message_id="missing-mail-message")
+
+    with TestClient(app) as client:
+        failed = client.post("/internal/pubsub/raw-mail-stored", json=envelope)
+        assert failed.status_code == 503
+        assert failed.json() == {"detail": "mail_classification_failed"}
+        assert repository._purchase_documents == {}
+
+        key = raw_mail_object_key(account_id=account_id, mail_id=event.mail_id)
+        asyncio.run(store.put(account_id, key, content, "message/rfc822"))
+        retried = client.post("/internal/pubsub/raw-mail-stored", json=envelope)
+
+    assert retried.status_code == 204
+    assert len(repository._purchase_documents) == 1
+
+
+def test_mail_worker_acknowledges_mail_for_an_unknown_account() -> None:
+    app = create_mail_worker_app(
+        worker_settings(),
+        repository=InMemoryRepository(public_account_limit=25, trial_image_limit=200),
+        object_store=InMemoryObjectStore(),
+    )
+    event = RawMailStoredEventV1(account_id="account-a", mail_id="a" * 64)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/internal/pubsub/raw-mail-stored",
+            json=push_envelope(event, message_id="unknown-account-message"),
+        )
+
+    assert response.status_code == 204
 
 
 def test_reclaimed_account_mail_delivery_is_acknowledged_without_mutation() -> None:

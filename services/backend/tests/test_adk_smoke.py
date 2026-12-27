@@ -4,44 +4,43 @@ from hashlib import sha256
 import pytest
 from google.adk.events import Event
 from google.genai import types
+from pydantic import ValidationError
 
 from foodlog_agent.event_reasoning import (
+    MAX_LLM_CALLS,
     InvalidModelOutputError,
     OrderedModelImage,
     _load_ordered_model_images,
+    _structured_response,
     _tool_context_source_ids,
+    _validate_source_identities,
     _validated_response,
     application_visible_model_request,
     event_bundle,
 )
 from foodlog_agent.prompt import INSTRUCTION, PROMPT_VERSION
-from foodlog_agent.smoke import (
-    MAX_LLM_CALLS,
-    _validate_source_identities,
-    main,
-    smoke_event_bundle,
-)
+from foodlog_agent.smoke import main
 from foodlog_backend.inference_schema import ActivityMealInferenceV1, ContextSourceKind
 from foodlog_backend.models import CaptureRecord
 from foodlog_backend.storage import InMemoryObjectStore
 from tests.inference_fixtures import base_payload
 
 
-def test_smoke_bundle_records_prompt_and_exact_source_identities() -> None:
-    bundle = smoke_event_bundle()
+def test_event_bundle_records_prompt_and_exact_source_identities() -> None:
+    bundle = event_bundle(event_id="event-001", capture_ids=["capture-001"])
     assert bundle["prompt_version"] == PROMPT_VERSION
-    assert bundle["event"]["event_id"] == "adk-smoke-event-v1"
-    assert bundle["event"]["captures"][0]["capture_id"] == "adk-smoke-capture-v1"
+    assert bundle["event"]["event_id"] == "event-001"
+    assert bundle["event"]["captures"][0]["capture_id"] == "capture-001"
     assert MAX_LLM_CALLS == 4
 
 
 def test_trace_request_includes_the_application_owned_prompt_tools_and_schema() -> None:
-    bundle = smoke_event_bundle()
+    bundle = event_bundle(event_id="event-001", capture_ids=["capture-001"])
     request = application_visible_model_request(
         bundle=bundle,
         ordered_images=[
             OrderedModelImage(
-                capture_id="adk-smoke-capture-v1",
+                capture_id="capture-001",
                 content_type="image/jpeg",
                 content=b"private-smoke-image",
             )
@@ -54,7 +53,7 @@ def test_trace_request_includes_the_application_owned_prompt_tools_and_schema() 
     assert request["system_instruction"] == INSTRUCTION
     assert request["user_content"] == bundle
     assert request["ordered_images"][0] == {
-        "capture_id": "adk-smoke-capture-v1",
+        "capture_id": "capture-001",
         "content_type": "image/jpeg",
         "content": b"private-smoke-image",
     }
@@ -328,6 +327,30 @@ def test_malformed_model_json_is_classified_as_repairable_invalid_output() -> No
             capture_ids=["capture-001"],
             bundle=bundle,
         )
+
+
+@pytest.mark.parametrize("output_form", ["text", "dict", "model"])
+def test_final_model_output_cannot_bypass_the_context_identity_guard(output_form: str) -> None:
+    payload = base_payload()
+    payload["confidence"] = "likely"
+    payload["components"][0]["confidence"] = "likely"
+    payload["question"] = None
+    # The persisted-record schema accepts this payload, so only the strict one can reject it.
+    historical = ActivityMealInferenceV1.model_validate(payload)
+    if output_form == "text":
+        part = types.Part.from_text(text=historical.model_dump_json())
+        event = Event(
+            author="food_event_reasoner",
+            content=types.Content(role="model", parts=[part]),
+        )
+    else:
+        event = Event(
+            author="food_event_reasoner",
+            output=historical if output_form == "model" else payload,
+        )
+
+    with pytest.raises(ValidationError, match="context cannot resolve"):
+        _structured_response(event)
 
 
 def test_cli_refuses_an_accidental_billable_invocation() -> None:

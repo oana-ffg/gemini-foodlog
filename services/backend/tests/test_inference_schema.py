@@ -74,6 +74,22 @@ def test_unknown_activity_rejects_a_question_even_when_it_names_hypotheses() -> 
         ActivityMealInferenceV1.model_validate(payload)
 
 
+def test_unknown_activity_rejects_a_model_supplied_guess() -> None:
+    payload = base_payload()
+    payload.update(
+        kind="unknown_activity",
+        best_guess="Air-fried steak",
+        components=[],
+        contextual_evidence=[],
+        deductions=[],
+        alternatives=[],
+        question=None,
+        allowed_actions=["correct", "discard_not_cooking"],
+    )
+    with pytest.raises(ValidationError, match="unknown activity cannot invent a guess"):
+        ActivityMealInferenceV1.model_validate(payload)
+
+
 def test_zero_sized_image_region_is_rejected_without_vertex_exclusive_minimum() -> None:
     payload = base_payload()
     payload["direct_observations"][0]["image_evidence"][0]["region"]["width"] = 0

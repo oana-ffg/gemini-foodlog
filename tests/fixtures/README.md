@@ -12,7 +12,7 @@ These privacy-safe still images were generated with the built-in OpenAI image-ge
 
 ## Adversarial camera fixtures
 
-These are deliberately difficult, out-of-distribution inputs. They are not registered in the deterministic local inference map: local and preview modes must accept them and mark them uncertain without calling a model or manufacturing a meal-labeling question.
+These are deliberately difficult, out-of-distribution inputs. They exist to check that inference stays honest about uncertainty instead of naming a specific meal the pixels do not establish.
 
 | File | Intended ambiguity | SHA-256 |
 | --- | --- | --- |

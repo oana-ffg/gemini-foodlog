@@ -13,7 +13,6 @@ from PIL import Image
 from foodlog_backend.app import create_app, image_dimensions
 from foodlog_backend.errors import AccountCapacityReached
 from foodlog_backend.grouping import GroupingPolicy
-from foodlog_backend.inference import FixtureInferenceEngine
 from foodlog_backend.models import (
     CaptureEnvelopeV1,
     Confidence,
@@ -28,6 +27,7 @@ from foodlog_backend.models import (
 )
 from foodlog_backend.repository import revised_inference
 from foodlog_backend.settings import Settings
+from tests.fixture_meals import fixture_meal
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = ROOT / "tests" / "fixtures" / "images"
@@ -648,23 +648,15 @@ def post_fixture_capture(
 
     async def seed_deterministic_result() -> None:
         repository = client.app.state.container.repository
-        inference = await FixtureInferenceEngine().infer(image, "image/png")
-        meal = await repository.save_meal(
+        await repository.save_meal(
             account_id=camera["account_id"],
             meal=MealEntry(
-                **inference.model_dump(),
+                **fixture_meal(image).model_dump(),
                 id=str(uuid4()),
                 account_id=camera["account_id"],
                 capture_id=response.json()["capture_id"],
             ),
         )
-        if inference.clarification_question and inference.clarification_reason:
-            await repository.open_question(
-                account_id=camera["account_id"],
-                meal=meal,
-                prompt=inference.clarification_question,
-                reason=inference.clarification_reason,
-            )
         await repository.mark_processed(
             account_id=camera["account_id"],
             capture_id=response.json()["capture_id"],
