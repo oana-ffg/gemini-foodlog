@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import NotFound
 
 from foodlog_backend.errors import AccountNotProvisioned
 from foodlog_backend.mail_events import RawMailStoredEventV1
@@ -456,6 +457,41 @@ def test_mail_worker_rejects_bad_event_and_retries_missing_object() -> None:
 
     assert malformed.status_code == 400
     assert malformed.json() == {"detail": "invalid_pubsub_event"}
+    assert failed.status_code == 503
+    assert failed.json() == {"detail": "mail_classification_failed"}
+    assert documents_after_failure == {}
+    assert retried.status_code == 204
+    assert len(repository._purchase_documents) == 1
+
+
+def test_mail_worker_retries_gcs_not_found_missing_object() -> None:
+    class GCSNotFoundObjectStore(InMemoryObjectStore):
+        async def get(self, account_id: str, object_key: str) -> bytes:
+            try:
+                return await super().get(account_id, object_key)
+            except KeyError as exc:
+                raise NotFound(f"No such object: {object_key}") from exc
+
+    content = fixture("order-confirmation.eml")
+    repository, _, account_id, event = asyncio.run(
+        prepare_worker_message("missing-gcs-object-owner", content)
+    )
+    store = GCSNotFoundObjectStore()
+    app = create_mail_worker_app(
+        worker_settings(),
+        repository=repository,
+        object_store=store,
+        mail_authenticator=FixtureMailAuthenticator(),
+    )
+    envelope = push_envelope(event, message_id="missing-gcs-mail-message")
+
+    with TestClient(app) as client:
+        failed = client.post("/internal/pubsub/raw-mail-stored", json=envelope)
+        documents_after_failure = dict(repository._purchase_documents)
+        key = raw_mail_object_key(account_id=account_id, mail_id=event.mail_id)
+        asyncio.run(store.put(account_id, key, content, "message/rfc822"))
+        retried = client.post("/internal/pubsub/raw-mail-stored", json=envelope)
+
     assert failed.status_code == 503
     assert failed.json() == {"detail": "mail_classification_failed"}
     assert documents_after_failure == {}
