@@ -420,6 +420,26 @@ def test_object_stores_reject_foreign_or_ambiguous_account_paths(key: str) -> No
     assert gcs_client.bucket_instance.objects == {}
 
 
+def test_gcs_adapter_supports_server_derived_private_object_families() -> None:
+    client = FakeStorageClient()
+    store = GCSObjectStore(
+        project_id="test-project",
+        bucket_name="private-objects",
+        client=client,  # type: ignore[arg-type]
+    )
+    objects = {
+        "accounts/account-a/raw-mail/mail-a.eml": (b"mime", "message/rfc822"),
+        "accounts/account-a/traces/trace-a.json.gz": (b"trace", "application/gzip"),
+        "accounts/account-a/exports/export-a.zip": (b"export", "application/zip"),
+    }
+
+    for key, (content, content_type) in objects.items():
+        assert asyncio.run(store.put("account-a", key, content, content_type)) is True
+        assert asyncio.run(store.get("account-a", key)) == content
+
+    assert client.bucket_instance.objects == objects
+
+
 def test_production_cannot_select_partial_or_volatile_storage() -> None:
     with pytest.raises(ValidationError, match="in-memory storage"):
         Settings(environment="production", storage_backend="memory")
