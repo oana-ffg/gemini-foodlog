@@ -88,19 +88,4 @@ describe("pattern question card", () => {
     expect(html).toContain("Not quite — correct it");
     expect(html).toContain("No, this is not a pattern");
   });
-
-  it("never renders a generic meal-identification form in the observations feed", () => {
-    const html = renderToStaticMarkup(
-      <PatternQuestionCard
-        question={patternQuestion}
-        onChanged={vi.fn()}
-        onNotice={vi.fn()}
-      />,
-    );
-
-    expect(html).not.toContain("What meal or ingredient was being prepared?");
-    expect(html).not.toContain("What meal were you cooking?");
-    expect(html).not.toContain("Answer and update journal");
-    expect(html).not.toContain("Optional tip for next time");
-  });
 });

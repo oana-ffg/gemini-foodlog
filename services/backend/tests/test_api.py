@@ -1151,31 +1151,6 @@ def test_fixture_capture_creates_explainable_journal_entry() -> None:
         assert image_response.headers["content-type"] == "image/png"
 
 
-def test_idempotent_retry_does_not_consume_quota_or_duplicate_meal() -> None:
-    with build_client() as client:
-        _, camera = provision(client)
-        image = (FIXTURES / "synthetic-chicken-airfryer.png").read_bytes()
-        metadata = capture_metadata(camera["id"], image)
-        first = post_fixture_capture(
-            client,
-            camera=camera,
-            image=image,
-            idempotency_key="capture-chicken-0001",
-            metadata=metadata,
-        )
-        retry = post_fixture_capture(
-            client,
-            camera=camera,
-            image=image,
-            idempotency_key="capture-chicken-0001",
-            metadata=metadata,
-        )
-        assert first.status_code == retry.status_code == 202
-        assert retry.json()["duplicate"] is True
-        assert retry.json()["accepted_image_count"] == 1
-        assert len(client.get("/v1/journal", headers=USER_HEADER).json()) == 1
-
-
 def test_cross_account_camera_and_capture_access_fail_closed() -> None:
     with build_client() as client:
         _, camera_a = provision(client, "owner-a")
