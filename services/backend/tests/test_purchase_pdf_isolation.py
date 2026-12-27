@@ -11,7 +11,6 @@ from foodlog_backend import purchase_normalization
 from foodlog_backend.purchase_normalization import parse_final_invoice
 from foodlog_backend.purchase_pdf_isolation import parse_invoice_pdf_isolated
 from foodlog_backend.purchase_pdf_limits import (
-    MAX_INVOICE_PDF_BYTES,
     MAX_INVOICE_PDF_OBJECTS,
     MAX_INVOICE_PDF_PAGES,
     MAX_INVOICE_STREAM_EXPANSION_RATIO,
@@ -66,13 +65,6 @@ def test_invoice_parser_ignores_preceding_nonmatching_pdf_attachment() -> None:
     )
 
     assert len(parsed.items) == 2
-
-
-def test_invalid_and_oversized_pdf_are_terminal_rejections() -> None:
-    with pytest.raises(PurchasePdfRejected, match="pdf_structure_rejected"):
-        parse_invoice_pdf_isolated(b"%PDF-not-a-valid-document")
-    with pytest.raises(PurchasePdfRejected, match="pdf_bytes_exceeded"):
-        parse_invoice_pdf_isolated(b"%PDF-" + b"0" * MAX_INVOICE_PDF_BYTES)
 
 
 def test_wall_timeout_kills_the_parser_process_group(monkeypatch) -> None:

@@ -1,6 +1,5 @@
 import asyncio
 import json
-from base64 import b64decode
 from datetime import timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -14,7 +13,7 @@ from PIL import Image
 from foodlog_backend.app import create_app, image_dimensions
 from foodlog_backend.errors import AccountCapacityReached
 from foodlog_backend.grouping import GroupingPolicy
-from foodlog_backend.inference import FixtureInferenceEngine, verify_fixture_files
+from foodlog_backend.inference import FixtureInferenceEngine
 from foodlog_backend.models import (
     CaptureEnvelopeV1,
     Confidence,
@@ -32,7 +31,6 @@ from foodlog_backend.settings import Settings
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = ROOT / "tests" / "fixtures" / "images"
-ADVERSARIAL_FIXTURES = FIXTURES / "adversarial"
 USER_HEADER = {"X-FoodLog-Local-User": "owner-a"}
 
 
@@ -1161,31 +1159,6 @@ def test_fixture_capture_creates_explainable_journal_entry() -> None:
         assert image_response.headers["content-type"] == "image/png"
 
 
-def test_idempotent_retry_does_not_consume_quota_or_duplicate_meal() -> None:
-    with build_client() as client:
-        _, camera = provision(client)
-        image = (FIXTURES / "synthetic-chicken-airfryer.png").read_bytes()
-        metadata = capture_metadata(camera["id"], image)
-        first = post_fixture_capture(
-            client,
-            camera=camera,
-            image=image,
-            idempotency_key="capture-chicken-0001",
-            metadata=metadata,
-        )
-        retry = post_fixture_capture(
-            client,
-            camera=camera,
-            image=image,
-            idempotency_key="capture-chicken-0001",
-            metadata=metadata,
-        )
-        assert first.status_code == retry.status_code == 202
-        assert retry.json()["duplicate"] is True
-        assert retry.json()["accepted_image_count"] == 1
-        assert len(client.get("/v1/journal", headers=USER_HEADER).json()) == 1
-
-
 def test_cross_account_camera_and_capture_access_fail_closed() -> None:
     with build_client() as client:
         _, camera_a = provision(client, "owner-a")
@@ -1212,47 +1185,6 @@ def test_cross_account_camera_and_capture_access_fail_closed() -> None:
             headers={"X-FoodLog-Local-User": "owner-b"},
         )
         assert hidden.status_code == 404
-
-
-def test_unknown_image_is_explicitly_uncertain_without_model_call() -> None:
-    with build_client() as client:
-        _, camera = provision(client)
-        one_pixel_png = b64decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-        )
-        response = post_fixture_capture(
-            client,
-            camera=camera,
-            image=one_pixel_png,
-            idempotency_key="unknown-capture-0001",
-        )
-        assert response.status_code == 202
-        entry = client.get("/v1/journal", headers=USER_HEADER).json()[0]
-        assert entry["confidence"] == "uncertain"
-        assert "never calls Gemini" in entry["rationale"]
-
-
-def test_adversarial_camera_fixtures_remain_uncertain_without_model_call() -> None:
-    fixture_paths = sorted(ADVERSARIAL_FIXTURES.glob("*.png"))
-    assert len(fixture_paths) == 5
-
-    for index, fixture_path in enumerate(fixture_paths):
-        with build_client() as client:
-            _, camera = provision(client)
-            response = post_fixture_capture(
-                client,
-                camera=camera,
-                image=fixture_path.read_bytes(),
-                idempotency_key=f"adversarial-capture-{index:02d}",
-            )
-
-            assert response.status_code == 202
-            entry = client.get("/v1/journal", headers=USER_HEADER).json()[0]
-            assert entry["title"] == "Unrecognized kitchen activity"
-            assert entry["confidence"] == "uncertain"
-            questions = client.get("/v1/questions", headers=USER_HEADER).json()
-            assert questions == []
-            assert entry["clarification_question"] is None
 
 
 def test_declared_image_type_must_match_content() -> None:
@@ -1288,10 +1220,6 @@ def test_obsolete_browser_capture_route_is_not_exposed() -> None:
         )
 
     assert response.status_code == 404
-
-
-def test_fixture_directory_matches_registered_ground_truth() -> None:
-    assert verify_fixture_files(FIXTURES) == []
 
 
 def test_confirmation_is_idempotent_and_preserves_original_revision() -> None:

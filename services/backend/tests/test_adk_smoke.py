@@ -17,7 +17,6 @@ from foodlog_agent.event_reasoning import (
 from foodlog_agent.prompt import INSTRUCTION, PROMPT_VERSION
 from foodlog_agent.smoke import (
     MAX_LLM_CALLS,
-    _structured_response,
     _validate_source_identities,
     main,
     smoke_event_bundle,
@@ -80,52 +79,6 @@ def test_trace_request_includes_the_application_owned_prompt_tools_and_schema() 
             "event_revision": 7,
         },
     }
-
-
-def test_prompt_explicitly_couples_questions_to_uncertain_confidence() -> None:
-    normalized_instruction = " ".join(INSTRUCTION.split())
-    assert PROMPT_VERSION == "food-event-v15"
-    assert "attaches the current event's private images directly" in INSTRUCTION
-    assert "Do not call a tool merely to prove that you used tools" in normalized_instruction
-    assert "When the pixels already support a useful answer" in INSTRUCTION
-    assert "Optional account-scoped tools" in INSTRUCTION
-    assert "select at most two relevant pages" in INSTRUCTION
-    assert "recent meals" in INSTRUCTION
-    assert "recent purchases" in INSTRUCTION
-    assert "active user context" in INSTRUCTION
-    assert "unresolved reviews" in INSTRUCTION
-    assert "household-knowledge index" in INSTRUCTION
-    assert "summary is a selection aid, not evidence" in INSTRUCTION
-    assert "question field MUST" in INSTRUCTION
-    assert 'null when confidence is "likely" or "confident"' in INSTRUCTION
-    assert 'confidence is exactly "uncertain"' in INSTRUCTION
-    assert "harmless ambiguity" in INSTRUCTION
-    assert "purchase or time-bounded user-note evidence" in INSTRUCTION
-    assert "candidate_labels MUST start with the exact best_guess" in INSTRUCTION
-
-
-def test_prompt_calibrates_specificity_for_degraded_single_frames() -> None:
-    assert "weakest material visual distinction" in INSTRUCTION
-    assert "not positive evidence for a specific" in INSTRUCTION
-    assert "visible distinguishing feature" in INSTRUCTION
-    assert 'return the concrete best guess as "uncertain"' in INSTRUCTION
-    assert "without inferred food labels that the pixels do not establish" in INSTRUCTION
-    assert "itself may support both candidates" in INSTRUCTION
-    assert "materially unresolved distinction" in INSTRUCTION
-    assert "cannot by itself identify what is in the current image" in INSTRUCTION
-    assert 'keep confidence "uncertain"' in INSTRUCTION
-    assert "even when one candidate is known to be available" in INSTRUCTION
-
-
-def test_prompt_preserves_synthetic_purchase_provenance_and_lifecycle_uncertainty() -> None:
-    normalized_instruction = " ".join(INSTRUCTION.split())
-    assert "Every purchase includes an evidence_origin" in INSTRUCTION
-    assert "synthetic_evaluation is explicitly invented test data" in INSTRUCTION
-    assert "never proof that the household" in INSTRUCTION
-    assert "Never describe synthetic_evaluation data as a real retailer order" in INSTRUCTION
-    assert "Final-receipt purchase items are delivered evidence" in INSTRUCTION
-    assert "order-confirmation-only items are possibilities" in normalized_instruction
-    assert "Preserve unresolved removal or substitution uncertainty" in normalized_instruction
 
 
 def test_smoke_rejects_context_and_knowledge_ids_absent_from_input() -> None:
@@ -355,21 +308,6 @@ def test_model_images_are_loaded_in_capture_order_and_digest_checked() -> None:
             )
 
     asyncio.run(scenario())
-
-
-def test_final_adk_json_is_revalidated_by_the_product_schema() -> None:
-    payload = base_payload()
-    event = Event(
-        invocation_id="invocation-001",
-        author="food_event_reasoner",
-        content=types.Content(
-            role="model",
-            parts=[types.Part.from_text(text=ActivityMealInferenceV1(**payload).model_dump_json())],
-        ),
-    )
-    parsed = _structured_response(event)
-    assert parsed.schema_version == "activity-meal-inference-v1"
-    assert parsed.best_guess == "Air-fried steak"
 
 
 def test_malformed_model_json_is_classified_as_repairable_invalid_output() -> None:

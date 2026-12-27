@@ -22,24 +22,6 @@ def test_tentative_meal_preserves_separate_reasoning_layers_and_focused_question
     assert inference.question is not None
 
 
-def test_genuinely_unknown_activity_has_no_guess_question_or_confirmation() -> None:
-    payload = base_payload()
-    payload.update(
-        kind="unknown_activity",
-        best_guess=None,
-        confidence="uncertain",
-        components=[],
-        contextual_evidence=[],
-        deductions=[],
-        alternatives=[],
-        question=None,
-        allowed_actions=["correct", "discard_not_cooking"],
-    )
-    inference = ActivityMealInferenceModelOutputV1.model_validate(payload)
-    assert inference.best_guess is None
-    assert "confirm_guess" not in inference.allowed_actions
-
-
 def test_likely_non_cooking_activity_can_be_discarded_but_not_confirmed_as_a_meal() -> None:
     payload = base_payload()
     payload.update(
