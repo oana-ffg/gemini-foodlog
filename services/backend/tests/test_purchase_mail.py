@@ -427,19 +427,13 @@ def test_mail_worker_retries_operational_pdf_isolation_failure(monkeypatch) -> N
     assert repository._purchase_documents == {}
 
 
-def test_mail_worker_rejects_bad_event_and_retries_missing_object() -> None:
-    content = fixture("order-confirmation.eml")
-    repository, _, account_id, event = asyncio.run(
-        prepare_worker_message("missing-object-owner", content)
-    )
-    store = InMemoryObjectStore()
+def test_mail_worker_rejects_bad_event() -> None:
     app = create_mail_worker_app(
         worker_settings(),
-        repository=repository,
-        object_store=store,
-        mail_authenticator=FixtureMailAuthenticator(),
+        repository=InMemoryRepository(public_account_limit=25, trial_image_limit=200),
+        object_store=InMemoryObjectStore(),
     )
-    envelope = push_envelope(event, message_id="missing-mail-message")
+    event = RawMailStoredEventV1(account_id="account-a", mail_id="a" * 64)
 
     with TestClient(app) as client:
         malformed = client.post(
@@ -449,52 +443,44 @@ def test_mail_worker_rejects_bad_event_and_retries_missing_object() -> None:
                 message_id="bad-mail-message",
             ),
         )
-        failed = client.post("/internal/pubsub/raw-mail-stored", json=envelope)
-        documents_after_failure = dict(repository._purchase_documents)
-        key = raw_mail_object_key(account_id=account_id, mail_id=event.mail_id)
-        asyncio.run(store.put(account_id, key, content, "message/rfc822"))
-        retried = client.post("/internal/pubsub/raw-mail-stored", json=envelope)
 
     assert malformed.status_code == 400
     assert malformed.json() == {"detail": "invalid_pubsub_event"}
-    assert failed.status_code == 503
-    assert failed.json() == {"detail": "mail_classification_failed"}
-    assert documents_after_failure == {}
-    assert retried.status_code == 204
-    assert len(repository._purchase_documents) == 1
 
 
-def test_mail_worker_retries_gcs_not_found_missing_object() -> None:
-    class GCSNotFoundObjectStore(InMemoryObjectStore):
-        async def get(self, account_id: str, object_key: str) -> bytes:
-            try:
-                return await super().get(account_id, object_key)
-            except KeyError as exc:
-                raise NotFound(f"No such object: {object_key}") from exc
+class GCSNotFoundObjectStore(InMemoryObjectStore):
+    async def get(self, account_id: str, key: str) -> bytes:
+        try:
+            return await super().get(account_id, key)
+        except KeyError as exc:
+            raise NotFound(f"No such object: {key}") from exc
 
+
+@pytest.mark.parametrize("store_type", [InMemoryObjectStore, GCSNotFoundObjectStore])
+def test_mail_worker_retries_missing_object(store_type: type[InMemoryObjectStore]) -> None:
     content = fixture("order-confirmation.eml")
     repository, _, account_id, event = asyncio.run(
-        prepare_worker_message("missing-gcs-object-owner", content)
+        prepare_worker_message("missing-object-owner", content)
     )
-    store = GCSNotFoundObjectStore()
+    store = store_type()
     app = create_mail_worker_app(
         worker_settings(),
         repository=repository,
         object_store=store,
         mail_authenticator=FixtureMailAuthenticator(),
     )
-    envelope = push_envelope(event, message_id="missing-gcs-mail-message")
+    envelope = push_envelope(event, message_id="missing-mail-message")
 
     with TestClient(app) as client:
         failed = client.post("/internal/pubsub/raw-mail-stored", json=envelope)
-        documents_after_failure = dict(repository._purchase_documents)
+        assert failed.status_code == 503
+        assert failed.json() == {"detail": "mail_classification_failed"}
+        assert repository._purchase_documents == {}
+
         key = raw_mail_object_key(account_id=account_id, mail_id=event.mail_id)
         asyncio.run(store.put(account_id, key, content, "message/rfc822"))
         retried = client.post("/internal/pubsub/raw-mail-stored", json=envelope)
 
-    assert failed.status_code == 503
-    assert failed.json() == {"detail": "mail_classification_failed"}
-    assert documents_after_failure == {}
     assert retried.status_code == 204
     assert len(repository._purchase_documents) == 1
 
